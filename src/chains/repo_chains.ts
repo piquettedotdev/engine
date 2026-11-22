@@ -186,6 +186,22 @@ export const STEP_SPECS: Record<string, StepSpec> = {
 
   plan: spec({ owner: Owner, description: Description, retries: Retries, extraGates: GenericExtraGates }, (p) => steps.plan(p)),
 
+  // No-ops without `receipts:` configured (steps.ts's own early return), and
+  // nothing in their opts needs a gate allowlist — they don't call an agent
+  // directly (proveHead's OWN internal fix call is gated by its factory, not
+  // by chain yaml) and the resume/rehydrate machinery is internal to steps.ts.
+  proveBase: spec({ description: Description }, (p) => steps.proveBase(p)),
+  proveHead: spec(
+    {
+      suite: Suite,
+      owner: Owner,
+      description: Description,
+      fixDescription: Description,
+      fix: v.optional(v.boolean("fix must be true or false")),
+    },
+    (p) => steps.proveHead(p),
+  ),
+
   // extraGates: BuildExtraGates — build()'s envelope is a BuildOutput, so
   // diffMatchesClaims (already built in) is at least a coherent thing to
   // name again here; verdictConsistent never would be (see steps.ts).

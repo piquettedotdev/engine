@@ -178,6 +178,57 @@ try {
 }
 ```
 
+## A worked pattern: a surface behind login
+
+A page a UI/UX ticket changes is sometimes only reachable signed in — a
+dashboard, a member area, anything a middleware or route guard protects.
+"We have no login here" is not a reason to prove something else instead
+(a login wall, a public page that merely looks similar); it is a reason
+this script needs one more capability. The shape:
+
+1. **A dedicated, seeded database — never the developer's own.** Bring up a
+   throwaway database (its own container/project/volume/port, distinct from
+   whatever `make dev` or local development uses) and run the repo's own
+   migrations and seed scripts against it. Make bringing it up idempotent
+   (start if absent, otherwise reuse) so repeated proofs don't pay the boot
+   cost every time, and give it its own `status` check other scripts can
+   call before trusting it's ready.
+2. **A persona allowlist, never an address.** The script accepts a small,
+   named set of personas (`member-free`, `admin`, ...) mapped internally to
+   the seeded fixture accounts' real addresses — a journey's `run:` names
+   `--login member-pro`, never an email. Password comes from an env var
+   with a default that is the repo's own seeded local value, never a
+   secret: these are throwaway fixtures created by the seed script, not
+   real credentials.
+3. **Log in with the real form, through `agent-browser`**, the same way a
+   person would — fill the email field, fill the password field, click the
+   real submit control — and verify you landed somewhere that proves it
+   worked (the post-login URL, an element only a signed-in page has) rather
+   than assuming the click succeeded. A repo's own existing browser-driven
+   login code (an e2e helper, a synthetic-auth script) is worth reusing for
+   the exact selectors and flow — a login form's markup is usually already
+   proven to work that way.
+4. **Fail loudly, never fall through.** A login that didn't work must be a
+   `FAIL: could not sign in as <persona>`, exiting non-zero — never a
+   silent continuation that goes on to screenshot the login page it never
+   got past. A proof that quietly screenshots the wrong page is worse than
+   one that fails outright: it looks verified when it isn't.
+5. **Never print the credential.** No `set -x`, no echoing the password,
+   no screenshot before login completes. Everything the browser reaches
+   under this persona is a seeded fixture account, not a real user's data,
+   so it is fine to capture and upload — but the password itself never
+   belongs on the recording or in the script's own output.
+6. **Boot order:** database → whatever backend service(s) the page's data
+   depends on → the web app, pointed at that backend → sign in → open the
+   path under test. Each stage waits for the next to be ready the same way
+   the rest of this repo's proof scripts already do (a port picker, an
+   HTTP-readiness poll) rather than a fixed sleep.
+
+This is strictly additive to the public-page pattern above: a repo's proof
+script can support both a public mode (fast, no database, the default) and
+`--login <persona>` for the surfaces that need it, so a ticket that touches
+a public page still gets the cheap, fast proof.
+
 > **Pitfall: never call `agent-browser` with a synchronous spawn from the
 > same process that's running the fixture's own server.** `spawnSync`
 > blocks that process's one thread entirely, so an in-process HTTP server

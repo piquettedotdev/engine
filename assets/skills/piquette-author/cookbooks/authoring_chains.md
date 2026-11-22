@@ -82,9 +82,9 @@ wrong type is a load-time problem naming the step index and what's allowed —
 never a silently-ignored typo and never a runtime surprise.
 
 **Step vocabulary** (`repo_chains.STEP_NAMES`) — the same factories the table
-in Step 2 below documents: `request`, `plan`, `build`, `scout`, `promptOnly`,
-`qualityCheck`, `fixLoop`, `reviseLoop`, `commit`, `changes`, `document`,
-`refine`, `publishIssues`.
+in Step 2 below documents: `request`, `plan`, `proveBase`, `build`, `scout`,
+`promptOnly`, `qualityCheck`, `fixLoop`, `proveHead`, `reviseLoop`, `commit`,
+`changes`, `document`, `refine`, `publishIssues`.
 
 **Gates are additive only, and per-step.** A step's built-in gates
 (`diffMatchesClaims` on `build`, `verdictConsistent` on `reviseLoop`'s review
@@ -264,11 +264,13 @@ keep in sync by hand. The available steps:
 |---|---|---|
 | `request({description?, logBaseline?})` | the opening `engineer(request)` phase | every chain starts with this |
 | `plan()` | a `planner` phase producing `PlanOutput` | — |
+| `proveBase()` | the pre-build `prove_base` phase | no-op without `receipts:` configured, or without a `journeys.yaml` the plan declared; runs the plan's journeys on the code BEFORE the change (should FAIL) |
 | `build({fromPlan?, retries?})` | a `builder` phase producing `BuildOutput` | `fromPlan` only changes the phase's description |
 | `scout()` | a `scout` phase producing `ScoutOutput` | read-only |
 | `promptOnly()` | the `prompt` chain's one step | owner comes from `--agent`, default `builder` |
 | `qualityCheck({suite})` | one deterministic quality/test phase | never fails its own phase — see below |
 | `fixLoop({suite, max?, owner?})` | a bounded check→fix loop | owns its own iteration and phase naming (`test_1`, `fix_1`, ...) |
+| `proveHead({suite?, owner?, fix?})` | the post-build `prove_<n>` phase(s) | no-op without `receipts:`; records a receipt of the change and, when `fix` isn't `false`, hands a FAIL to `owner` (default `builder`) up to `receipts.max_failed_proofs`, then re-runs `suite` (default `test`) if a fix changed code. Put `fix: false` AFTER a reviewer step, so the receipt proves reviewed code rather than an unreviewed last-minute fix. |
 | `reviseLoop({max?, retestSuite?})` | a bounded review→revise loop | same idea, for `reviewer`/`builder`; skipped when the run is already unaccepted; re-runs a suite (`retest`) after a landed, approved revision |
 | `changes({base?})` | a `git diff`-against-a-base code phase | feeds `document()` |
 | `document()` | a `documenter` phase | requires a preceding `changes()` |
