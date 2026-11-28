@@ -141,6 +141,16 @@ describe("journey evidence (#235)", () => {
     assert.equal(summarizeReceipts({ ...run, head: withEv({}), base: baseOnly })?.evidenceMedia, null);
   });
 
+  test("playback prefers the head's browser video over the terminal recording", () => {
+    const browser = withEv({ "journey:P01/a.webm": ev("k/a.webm", "video/webm", "P01") });
+    assert.deepEqual(summarizeReceipts({ ...run, head: browser })?.playback, { key: "k/a.webm", source: "browser" });
+    assert.deepEqual(summarizeReceipts(run)?.playback, { key: "h/video.mp4", source: "terminal" });
+    const imgOnly = withEv({ "journey:P01/a.png": ev("k/a.png", "image/png", "P01") });
+    assert.deepEqual(summarizeReceipts({ ...run, head: imgOnly })?.playback, { key: "h/video.mp4", source: "terminal" });
+    const none = { ...imgOnly, receipt: { ...imgOnly.receipt, evidence: {} } } as typeof imgOnly;
+    assert.equal(summarizeReceipts({ ...run, head: none, base: null })?.playback, null);
+  });
+
   test("droppedEvidence groups rejected-file notes by journey, even when nothing was kept", () => {
     const m = droppedEvidence({ observations: { evidence_dropped: [{ journey: "P01", file: "a.mkv", reason: "type" }, { journey: "P01", file: "b.mp4", reason: "big" }, { nope: 1 }] } });
     assert.deepEqual(m.get("P01"), [{ file: "a.mkv", reason: "type" }, { file: "b.mp4", reason: "big" }]);
