@@ -8,6 +8,33 @@ record independent of the commit log.
 
 ## Unreleased
 
+### Added — receipts record the browser for UI journeys
+
+- **A journey can be marked `record: browser`.** piquette then records the
+  browser the journey drives, not a terminal replaying its output. The
+  receipt's video, GIF poster and contact sheet show the real page, and so
+  do the PR's GIF and the dashboard's receipt. Each such journey gets a
+  uniquely named agent-browser session, passed to the command as
+  `$AGENT_BROWSER_SESSION` (agent-browser reads it itself) and
+  `$PIQUETTE_BROWSER_SESSION`. piquette runs `record start` before the
+  command and `record stop` and `close` after it, even when the command
+  fails. The takes go through the same ffmpeg pipeline as the terminal
+  replay. Several browser journeys are joined in order, and `browser.txt`
+  says which journey is where. Each raw take is also kept as that journey's
+  evidence. When there is a browser video, the terminal replay is skipped.
+- **`record_setup` and `record_url`.** `record_setup` runs in the same
+  session before recording starts, for a login. Its output is thrown away
+  and only its exit code is reported. `record_url` is the page the video
+  starts on.
+- **Evidence only.** A browser recording that fails is noted as not
+  recorded, with the reason, under `observations.browser_recording`. It
+  never changes PASS, FAIL or CAN'T TELL, and the terminal replay is
+  recorded instead.
+- **The planner marks UI journeys `record: browser`.** The piquette-author
+  cookbook, `authoring_proof_scripts.md`, says what a proof script must do
+  to be recorded: drive the session it was given, never close it, log in
+  from `record_setup`, and pace steps for a person.
+
 ### Added — machine-level env file (#13)
 
 - **`~/.piquette/env` holds credentials shared by every repo on the machine.**

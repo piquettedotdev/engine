@@ -17,6 +17,7 @@ import { JourneySpecSchema, runJourneys, type JourneySpec } from "../core/journe
 import { prove, ProofCannotStart } from "../core/prove.js";
 import { evidenceLimits } from "../core/journey_evidence.js";
 import { AgentBrowserTtydRecorder, missingRecorderTools, probeVideo, type ConsoleRecorder, type RecordStep } from "../core/recorder.js";
+import type { BrowserRecorder, BrowserStartOptions, BrowserTake } from "../core/browser_recorder.js";
 import { readLatestReceipt, storeExclusions } from "../core/receipt.js";
 import { LocalReceiptStore } from "../core/receipt_store.js";
 import { repoSegment } from "../cli/commands/prove.js";
@@ -250,6 +251,122 @@ test("journey evidence: the per-receipt cap counts bytes actually read, so files
     assert.ok(kept <= 1000, `kept ${kept} bytes past the 1000 byte cap`);
     assert.deepEqual(Object.keys(receipt.evidence), ["journey:P01/a.png"]);
     assert.ok((receipt.observations.evidence_dropped as { file: string }[]).some((d) => d.file === "b.png"));
+  } finally {
+    f.cleanup();
+  }
+});
+
+/** A browser recorder that never starts a browser: each take is a file named after its journey. */
+class FakeBrowserRecorder implements BrowserRecorder {
+  calls: string[] = [];
+  encoded: BrowserTake[][] = [];
+  constructor(private readonly behavior: { failStart?: string; failStop?: string; failEncode?: boolean } = {}) {}
+  sessionName(journey: string) {
+    return `piq-test-${journey}`;
+  }
+  async start(o: BrowserStartOptions) {
+    this.calls.push(`start ${o.session}${o.url ? ` ${o.url}` : ""}`);
+    if (this.behavior.failStart === o.journey) throw new Error("record_setup exited 1; output not kept");
+    const take = join(o.workDir, `${o.journey}.webm`);
+    writeFileSync(take, `take ${o.journey}`);
+    this.takes.set(o.session, take);
+  }
+  async stop(session: string) {
+    this.calls.push(`stop ${session}`);
+    const journey = session.replace("piq-test-", "");
+    if (this.behavior.failStop === journey) throw new Error("agent-browser produced no recording");
+    return { source: this.takes.get(session)!, seconds: 2 };
+  }
+  private readonly takes = new Map<string, string>();
+  async close(session: string) {
+    this.calls.push(`close ${session}`);
+  }
+  async encode(takes: BrowserTake[], opts: { workDir: string }) {
+    this.encoded.push(takes);
+    if (this.behavior.failEncode) throw new Error("ffmpeg mp4 failed");
+    const files = { video: "video.mp4", poster: "poster.gif", contact_sheet: "contact-sheet.png", transcript: "browser.txt" };
+    const out = Object.fromEntries(Object.entries(files).map(([k, name]) => [k, join(opts.workDir, name)])) as Record<keyof typeof files, string>;
+    for (const [k, file] of Object.entries(out)) writeFileSync(file, `browser ${k}`);
+    return { files: out, duration_s: 7 };
+  }
+}
+
+test("browser journeys: the real UI's recording is the receipt's video; the terminal replay is skipped and the verdict is the checks'", async () => {
+  const f = fixture();
+  try {
+    const terminal = new FakeRecorder();
+    const browser = new FakeBrowserRecorder();
+    const { receipt } = await prove({
+      ...base(f),
+      recorder: terminal,
+      browserRecorder: browser,
+      journeys: [
+        spec({ id: "UI1", record: "browser", record_url: "http://127.0.0.1:9/", run: 'echo "session=$AGENT_BROWSER_SESSION alias=$PIQUETTE_BROWSER_SESSION"', expect: { exit: 0, output_contains: ["session=piq-test-UI1 alias=piq-test-UI1"] } }),
+        spec({ id: "CLI", run: 'echo "session=${AGENT_BROWSER_SESSION:-none}"', expect: { exit: 0, output_contains: ["session=none"] } }),
+      ],
+    });
+    assert.equal(receipt.verdict, "PASS", receipt.reason);
+    assert.deepEqual(browser.calls, ["start piq-test-UI1 http://127.0.0.1:9/", "stop piq-test-UI1", "close piq-test-UI1"], "only the browser journey is recorded");
+    assert.deepEqual(terminal.calls, [], "terminal replay skipped");
+    assert.deepEqual(browser.encoded[0].map((t) => [t.journey, t.exit, t.url]), [["UI1", 0, "http://127.0.0.1:9/"]]);
+    for (const [name, file] of [["video", "video.mp4"], ["poster", "poster.gif"], ["contact_sheet", "contact-sheet.png"], ["transcript", "browser.txt"]]) {
+      assert.ok(receipt.evidence[name].key.endsWith(`/${file}`), `${name} → ${receipt.evidence[name].key}`);
+      assert.equal(readFileSync(join(f.storeDir, ...receipt.evidence[name].key.split("/")), "utf-8"), `browser ${name}`);
+    }
+    assert.equal(receipt.evidence.video.duration_s, 7);
+    assert.equal(receipt.evidence.source, undefined);
+    const take = receipt.evidence["journey:UI1/piquette-browser.webm"];
+    assert.equal(take.journey, "UI1");
+    assert.equal(take.content_type, "video/webm");
+    assert.match(String(receipt.observations.recording), /agent-browser recording of the browser the journeys drove \(UI1\); terminal replay skipped/);
+    assert.deepEqual(receipt.observations.browser_recording, { journeys: ["UI1"], recorded: ["UI1"], video: true });
+    assert.deepEqual(receipt.subject, { kind: "web", detail: "browser recording: UI1" });
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("browser journeys: a failing check still gets its recording, and the recording never changes the verdict", async () => {
+  const f = fixture();
+  try {
+    const browser = new FakeBrowserRecorder();
+    const { receipt } = await prove({ ...base(f), browserRecorder: browser, journeys: [spec({ id: "UI1", record: "browser", run: "exit 2" })] });
+    assert.equal(receipt.verdict, "FAIL");
+    assert.ok(receipt.evidence.video);
+    assert.equal(browser.encoded[0][0].exit, 2);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("browser journeys: a recording failure is 'not recorded' with a reason — the verdict is unchanged and the terminal replay runs instead", async () => {
+  const f = fixture();
+  try {
+    for (const behavior of [{ failStart: "UI1" }, { failStop: "UI1" }, { failEncode: true }]) {
+      const terminal = new FakeRecorder();
+      const browser = new FakeBrowserRecorder(behavior);
+      const { receipt } = await prove({ ...base(f), recorder: terminal, browserRecorder: browser, journeys: [spec({ id: "UI1", record: "browser", run: "true" })] });
+      assert.equal(receipt.verdict, "PASS", `${JSON.stringify(behavior)}: ${receipt.reason}`);
+      assert.ok(browser.calls.includes("close piq-test-UI1"), "the session is always closed");
+      assert.equal(terminal.calls.length, 1, "the terminal replay is the fallback video");
+      assert.ok(receipt.evidence.transcript.key.endsWith("/terminal.txt"));
+      const br = receipt.observations.browser_recording as { video: boolean; not_recorded: string[] };
+      assert.equal(br.video, false);
+      assert.ok(br.not_recorded.length > 0, JSON.stringify(br));
+      assert.deepEqual(receipt.subject, { kind: "console" });
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("browser journeys without a browser recorder run as written and say they were not recorded", async () => {
+  const f = fixture();
+  try {
+    const { receipt } = await prove({ ...base(f), journeys: [spec({ id: "UI1", record: "browser", run: 'echo "s=${AGENT_BROWSER_SESSION:-none}"', expect: { exit: 0 } })] });
+    assert.equal(receipt.verdict, "PASS", receipt.reason);
+    assert.deepEqual(receipt.observations.browser_recording, { journeys: ["UI1"], recorded: [], video: false, not_recorded: ["browser recording is off for this proof"] });
+    assert.equal(receipt.observations.recording, "not recorded (no recorder)");
   } finally {
     f.cleanup();
   }

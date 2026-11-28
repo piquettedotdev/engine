@@ -63,16 +63,39 @@ export const ExpectSchema = v.pipe(
 );
 export type Expect = v.InferOutput<typeof ExpectSchema>;
 
-export const JourneySpecSchema = v.object({
-  id: v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]+$/, "journey id: letters, digits, _ and - only")),
-  /** The acceptance criterion (or non-negotiable rule) this journey proves, in words. */
-  criterion: v.pipe(v.string(), v.minLength(1)),
-  kind: v.optional(v.picklist(JOURNEY_KINDS), "happy"),
-  run: v.pipe(v.string(), v.minLength(1)),
-  expect: ExpectSchema,
-  allow_crash: v.optional(v.boolean(), false),
-  timeout_ms: v.optional(v.pipe(v.number(), v.integer(), v.minValue(100)), DEFAULT_TIMEOUT_MS),
-});
+/** What the proof records for a journey: the terminal replay (default), or the real browser the journey drives. */
+export const RECORD_MODES = ["terminal", "browser"] as const;
+export type RecordMode = (typeof RECORD_MODES)[number];
+
+export const JourneySpecSchema = v.pipe(
+  v.object({
+    id: v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]+$/, "journey id: letters, digits, _ and - only")),
+    /** The acceptance criterion (or non-negotiable rule) this journey proves, in words. */
+    criterion: v.pipe(v.string(), v.minLength(1)),
+    kind: v.optional(v.picklist(JOURNEY_KINDS), "happy"),
+    run: v.pipe(v.string(), v.minLength(1)),
+    expect: ExpectSchema,
+    allow_crash: v.optional(v.boolean(), false),
+    timeout_ms: v.optional(v.pipe(v.number(), v.integer(), v.minValue(100)), DEFAULT_TIMEOUT_MS),
+    /**
+     * `browser`: the journey drives a browser through agent-browser, and the proof records THAT browser
+     * (the real UI) instead of replaying the terminal. piquette opens a dedicated agent-browser session,
+     * hands its name to the command as `$AGENT_BROWSER_SESSION` (and `$PIQUETTE_BROWSER_SESSION`), starts
+     * recording before the command and stops after. Evidence only: it never changes the checks.
+     */
+    record: v.optional(v.picklist(RECORD_MODES), "terminal"),
+    /** Browser journeys: the page the recording starts on (http/https). Without it the video opens blank until the command navigates. */
+    record_url: v.optional(v.pipe(v.string(), v.regex(/^https?:\/\/\S+$/, "record_url: an http(s) URL"))),
+    /**
+     * Browser journeys: a shell command run in the same browser session BEFORE recording starts — a login,
+     * say. Its output is thrown away (never on the receipt or the video) and it is not a check; if it fails,
+     * the journey still runs, unrecorded, with the reason on the receipt. Cookies and localStorage it sets
+     * carry into the recording.
+     */
+    record_setup: v.optional(v.pipe(v.string(), v.minLength(1))),
+  }),
+  v.check((j) => j.record === "browser" || (j.record_url === undefined && j.record_setup === undefined), "record_url and record_setup need record: browser"),
+);
 export type JourneySpec = v.InferOutput<typeof JourneySpecSchema>;
 
 export const JourneysFileSchema = v.pipe(
@@ -214,6 +237,18 @@ export interface RunJourneysOptions {
   env?: NodeJS.ProcessEnv;
   /** When set, each journey gets `<evidenceRoot>/<id>` (new, empty) as `$PIQUETTE_EVIDENCE_DIR` (#235). */
   evidenceRoot?: string;
+  /**
+   * Set up around each journey (the browser recorder): env vars piquette adds for the command, and a
+   * `done` called once it has run. Evidence only — it never sees or changes a check, and must not throw.
+   * Null for a journey that needs nothing.
+   */
+  around?: (spec: JourneySpec) => Promise<JourneyWrap | null>;
+}
+
+export interface JourneyWrap {
+  env: Record<string, string>;
+  /** `run` is null when running the journey threw. */
+  done(run: JourneyRun | null): Promise<void>;
 }
 
 /** The lines a person sees: leading/trailing blank lines dropped, blank lines in between kept (they take screen space too). */
@@ -222,8 +257,8 @@ function outputLines(output: string): string[] {
   return trimmed === "" ? [] : trimmed.split("\n");
 }
 
-export async function runJourney(spec: JourneySpec, options: RunJourneysOptions): Promise<JourneyRun> {
-  const env: NodeJS.ProcessEnv = { ...(options.env ?? operatorEnv()) };
+export async function runJourney(spec: JourneySpec, options: RunJourneysOptions & { extraEnv?: Record<string, string> }): Promise<JourneyRun> {
+  const env: NodeJS.ProcessEnv = { ...(options.env ?? operatorEnv()), ...(options.extraEnv ?? {}) };
   let evidenceDir: string | null = null;
   if (options.evidenceRoot) {
     evidenceDir = path.join(options.evidenceRoot, spec.id);
@@ -314,7 +349,16 @@ export interface JourneysOutcome {
 /** One after another, never in parallel: journeys share the repo, and each one's output timing is its own. */
 export async function runJourneys(specs: JourneySpec[], options: RunJourneysOptions): Promise<JourneysOutcome> {
   const runs: JourneyRun[] = [];
-  for (const s of specs) runs.push(await runJourney(s, options));
+  for (const s of specs) {
+    const wrap = options.around ? await options.around(s) : null;
+    let run: JourneyRun | null = null;
+    try {
+      run = await runJourney(s, { ...options, extraEnv: wrap?.env });
+    } finally {
+      if (wrap) await wrap.done(run); // a session left open would keep recording, so even when the run threw
+    }
+    runs.push(run);
+  }
   const coverage = { happy: 0, unhappy: 0, non_negotiable: 0 } as Record<JourneyKind, number>;
   for (const s of specs) coverage[s.kind]++;
   return {

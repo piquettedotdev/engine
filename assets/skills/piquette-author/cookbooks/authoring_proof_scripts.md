@@ -75,8 +75,12 @@ source "$(dirname "$0")/lib.sh"   # proof_free_port, proof_wait_http, cleanup-on
 
 PORT=$(proof_free_port)
 BASE="http://127.0.0.1:$PORT"
-SESSION="checkout-ui-proof-$$"
-trap 'agent-browser --session "$SESSION" close >/dev/null 2>&1 || true' EXIT
+if [ -n "${AGENT_BROWSER_SESSION:-}" ]; then
+  SESSION="$AGENT_BROWSER_SESSION"   # piquette is recording this browser (record: browser): drive it, never close it
+else
+  SESSION="checkout-ui-proof-$$"
+  trap 'agent-browser --session "$SESSION" close >/dev/null 2>&1 || true' EXIT
+fi
 
 # boot whatever serves the page under test, then wait for it
 your_dev_server --port "$PORT" & proof_wait_http "$BASE/" 15
@@ -102,8 +106,71 @@ The pieces worth keeping from `recorder.ts`'s own usage:
 with a concurrent proof or the recorder itself; `eval <js>` is how you read
 real page state (an attribute, computed style, text content — whatever the
 ticket is actually about) rather than trusting that a click "probably"
-worked; always `close` the session in a trap, since a leaked session is a
-leaked browser process.
+worked; always `close` a session you opened in a trap, since a leaked
+session is a leaked browser process. The one exception is a session
+piquette handed you (next section): piquette closes that one itself.
+
+## The receipt video is the browser: `record: browser`
+
+By default a receipt's video is a terminal replaying the journey's output.
+For a UI journey that is the wrong picture: the reviewer wants the page. Mark
+the journey `record: browser` and piquette records the browser itself:
+
+```yaml
+- id: P01
+  criterion: "clicking submit marks the button busy"
+  record: browser                                   # record the real UI, not the terminal
+  record_setup: bash scripts/proof/login.sh --login member-pro   # optional: runs BEFORE recording, output discarded
+  record_url: http://127.0.0.1:4173/checkout        # optional: only for a page already served when recording starts
+  run: bash scripts/proof/checkout-ui.sh --assert-aria-busy-toggle
+  expect: { exit: 0, output_contains: ["checkout ui proof OK"] }
+```
+
+What piquette does for such a journey (`core/browser_recorder.ts`):
+
+1. Opens a dedicated agent-browser session with a unique name and sets a
+   1280×720 viewport.
+2. Runs `record_setup`, if any, with that session, and throws its output
+   away. Only its exit code is reported. Cookies and localStorage it sets
+   carry into the recording.
+3. Runs `agent-browser record start` (on `record_url` when given), then the
+   journey's `run:` with the session name in **`$AGENT_BROWSER_SESSION`**
+   (agent-browser reads it itself) and **`$PIQUETTE_BROWSER_SESSION`**.
+4. Runs `record stop`, then `close`, even when the command failed. The take
+   becomes the receipt's video, GIF poster and contact sheet. With several
+   browser journeys, the takes are joined in order. `browser.txt` says which
+   journey is where. Each raw take is also kept as that journey's evidence.
+
+What that asks of your script:
+
+- **Drive the session you were given.** Plain `agent-browser open …` uses
+  `$AGENT_BROWSER_SESSION` automatically. `--session "$SESSION"` works when
+  `SESSION` came from it, as in the pattern above. A script that opens a
+  session of its own drives a browser nobody is recording.
+- **Never `close` a session piquette gave you.** Closing it before
+  `record stop` can leave the video unfinished.
+- **Expect a fresh context.** `record start` reloads the page in a new
+  browser context. Cookies and localStorage survive, sessionStorage and
+  in-page state don't. Take `snapshot -i` refs after the recording starts,
+  never before.
+- **Pace it for a person.** Frames are captured only while the page paints
+  (about 10 fps). A script that clicks through in 200 ms makes a video
+  nobody can follow. Add a short `agent-browser wait 500` after each step
+  that changes the page.
+- **Log in outside the recording.** Put the login in `record_setup` (or
+  set a session cookie), never in the recorded `run:`. The video shows
+  everything the page shows. `record_setup` must finish: it can't leave a
+  server running, because piquette waits for it to exit.
+- **`record_url` only for a page that is already up.** If the script boots
+  its own server, leave `record_url` out. The video starts blank, then
+  shows the page from the script's own `open`.
+
+The recording is evidence only. A recording that fails (agent-browser
+missing, `record_setup` failing, no frames) is written on the receipt as not
+recorded, with the reason. The verdict stays whatever the checks said, and
+the terminal replay is used as the video instead. Without
+`receipts.record`/`--record`, browser journeys still run but aren't
+recorded, and piquette sets no `$AGENT_BROWSER_SESSION`.
 
 ## A worked pattern: a fixture page, no dev server required (Node)
 
@@ -214,7 +281,9 @@ this script needs one more capability. The shape:
    got past. A proof that quietly screenshots the wrong page is worse than
    one that fails outright: it looks verified when it isn't.
 5. **Never print the credential.** No `set -x`, no echoing the password,
-   no screenshot before login completes. Everything the browser reaches
+   no screenshot before login completes, and with `record: browser` no
+   recording before it completes: log in from `record_setup`, which runs
+   before piquette starts recording. Everything the browser reaches
    under this persona is a seeded fixture account, not a real user's data,
    so it is fine to capture and upload — but the password itself never
    belongs on the recording or in the script's own output.
