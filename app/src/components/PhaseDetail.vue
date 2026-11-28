@@ -662,6 +662,7 @@ const receiptHref = computed(() => {
             :class="{ open: expanded.has(e.event_id), static: !hasEventDetail(e) }"
             :disabled="!hasEventDetail(e)"
             :aria-expanded="hasEventDetail(e) ? expanded.has(e.event_id) : undefined"
+            :title="!hasEventDetail(e) && isRedacted(e) ? 'Details not synced at this redaction level' : undefined"
             @click="toggle(e)"
           >
             <span class="e-time dim">{{ fmtClock(e.started_at) }}</span>

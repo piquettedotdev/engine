@@ -97,5 +97,10 @@ export function eventRowName(e: EventRow): string {
 
 /** Does the row have anything to show when expanded? A bare event with no payload does not. */
 export function hasEventDetail(e: EventRow): boolean {
-  return !!e.payload_json
+  if (!e.payload_json) return false
+  // A redaction marker alone ({ redacted: 'trace' }) is nothing to show: the row stays a plain line
+  // (its title explains why) instead of expanding to an empty note on every log event.
+  const p = parsePayload(e.payload_json)
+  if (p && typeof p === 'object' && p.redacted === 'trace') return Object.keys(p).some((k) => k !== 'redacted')
+  return true
 }
