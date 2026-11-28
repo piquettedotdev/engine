@@ -6,7 +6,7 @@ import { HOSTED_POLL_MS, LOCAL_POLL_MS } from './lib/poll'
 import { lastUpdatedMs, needsReviewCount, runningTicket, receiptTitle, traceRunning, traceTitle } from './lib/live'
 import { brandName, brandLogo, hasDashboard, dashboardRoot, orgHome } from './lib/brand'
 import { useThemeEffect } from './lib/theme'
-import { receiptRepoSegment } from '@shared/receipt_links'
+import { brandHome, receiptRepoSegment } from '@shared/receipt_links'
 import { receiptRepoSlug } from './lib/receipt-repo'
 import SessionsList from './components/SessionsList.vue'
 import SessionTrace from './components/SessionTrace.vue'
@@ -41,11 +41,11 @@ const repo = computed(() => {
 const receiptRepo = computed(() => (viewerRunId ? receiptRepoSlug(viewerRepo, viewerRunId) : null))
 const crumbRepo = computed(() => (viewerRunId ? receiptRepo.value : repo.value))
 const repoName = computed(() => crumbRepo.value?.split('/').filter(Boolean).pop() ?? crumbRepo.value)
-// The repo/brand crumbs return to the list with the filter the reader had.
-// The brand always leads back to the dashboard root (under the mount base). On /r/<run_id> hrefFor()
-// would stay on the receipt page, so the receipt page uses the absolute root. A receipts-only app has
-// no dashboard: the brand is plain text there. The org's own root is a separate link (orgHome).
-const brandLink = computed(() => (viewerRunId ? (hasDashboard ? dashboardRoot : null) : listLink.value))
+// The repo crumb returns to the list with the filter the reader had; the brand does not keep it (see brandLink).
+// The brand always leads to the unfiltered dashboard root (under the mount base) on every route, so `/?repo=…`
+// still gets back to the whole dashboard. A receipts-only app has no dashboard: the brand is plain text there
+// (null). The org's own root is a separate link (orgHome).
+const brandLink = computed(() => brandHome(hasDashboard, dashboardRoot))
 // The way back is the breadcrumb itself (brand → list or dashboard, repo → list), identical on every route.
 // On a receipt the run id crumb links on to the run's trace when there is a dashboard to hold it.
 // The receipt URL's repo is the store's segment (owner--name), not the trace's host/owner/name slug, so

@@ -1,6 +1,6 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { attemptForPhase, droppedEvidence, isProvePhase, journeyEvidence, loadReceipts, receiptKeyFromEvents, receiptRepoSegment, settledProveKey, summarizeReceipts, viewerHref } from "../ui/shared/receipt_links.js";
+import { attemptForPhase, brandHome, droppedEvidence, isProvePhase, journeyEvidence, loadReceipts, receiptKeyFromEvents, receiptRepoSegment, settledProveKey, summarizeReceipts, viewerHref } from "../ui/shared/receipt_links.js";
 import type { ReceiptsRunResponse } from "../ui/shared/types.js";
 
 const view = (attempt: number, verdict: "PASS" | "FAIL", pass: boolean[], evidence: Record<string, string> = {}) =>
@@ -71,6 +71,18 @@ describe("receipt key from a prove phase's own events", () => {
   test("no key when absent, truncated or not a string", () => {
     assert.equal(receiptKeyFromEvents([]), null);
     assert.equal(receiptKeyFromEvents([{ type: "log", payload_json: "{bad" }, { type: "log", payload_json: null }, log(3)]), null);
+  });
+});
+
+describe("brand link", () => {
+  test("the brand leads to the unfiltered dashboard root, on every route", () => {
+    // The list's filter is never part of the brand: it is the same href whatever `?repo=` is open.
+    assert.equal(brandHome(true, "/"), "/");
+    assert.equal(brandHome(true, "/piquette/"), "/piquette/");
+  });
+  test("a receipts-only app has no dashboard, so the brand is plain text", () => {
+    assert.equal(brandHome(false, "/"), null);
+    assert.equal(brandHome(false, "/piquette/"), null);
   });
 });
 
