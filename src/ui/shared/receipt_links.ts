@@ -188,3 +188,12 @@ export async function loadReceipts(fetchRun: FetchRun, runId: string, repo: stri
     return c === "missing" ? { state: "none" } : c;
   }
 }
+
+/**
+ * Where the brand wordmark links, on every route. It always leads to the unfiltered dashboard root
+ * (never the list's repo or filter), so a reader on `/?repo=…` can get back to the whole dashboard.
+ * A receipts-only app has no dashboard, so the brand is plain text there (null).
+ */
+export function brandHome(hasDashboard: boolean, dashboardRoot: string): string | null {
+  return hasDashboard ? dashboardRoot : null;
+}

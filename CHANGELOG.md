@@ -8,6 +8,14 @@ record independent of the commit log.
 
 ## Unreleased
 
+### Fixed — the "Piquette" brand always leads home
+
+- **The brand is no longer filtered.** On the list, the brand linked to the
+  current filter, so on `/?repo=…` clicking it went nowhere new. It now always
+  goes to the unfiltered dashboard root, on every route. The repo crumb still
+  returns to the filtered list. A receipts-only app still shows the brand as
+  plain text.
+
 ### Added — machine-level env file (#13)
 
 - **`~/.piquette/env` holds credentials shared by every repo on the machine.**
