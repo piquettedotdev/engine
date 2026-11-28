@@ -44,6 +44,15 @@ record independent of the commit log.
   local path). A journey-recorded browser video is linked in preference to the
   terminal recording. The issue comment still carries no image.
 
+### Changed — run page plays the receipt video inline
+
+- **The run page's verification band now plays the recording in place.**
+  A `<video controls>` (poster = the proof GIF) replaces the poster link that
+  navigated to the receipt viewer. A journey-recorded browser video is
+  preferred over the terminal recording when the proof attached one. "Open
+  receipt" still links to the full viewer; the list's compact peek keeps its
+  "Play recording" link.
+
 ### Added — machine-level env file (#13)
 
 - **`~/.piquette/env` holds credentials shared by every repo on the machine.**

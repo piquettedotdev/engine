@@ -82,6 +82,11 @@ export interface ReceiptsSummary {
   videoKey: string | null;
   /** The head attempt's first journey video, else first image (#235). Base is not used: the block shows the change. */
   evidenceMedia: { key: string; kind: "video" | "image" } | null;
+  /**
+   * The recording to play inline: the head's journey-recorded browser video when
+   * there is one, else the terminal recording (`videoKey`). Null when neither exists.
+   */
+  playback: { key: string; source: "browser" | "terminal" } | null;
 }
 
 const side = (v: ReceiptsRunResponse["head"]): ReceiptSide | null =>
@@ -92,12 +97,15 @@ const recordingOf = (v: ReceiptsRunResponse["head"]): string | null => v?.receip
 /** Null when the run has neither a base nor a head receipt. */
 export function summarizeReceipts(run: ReceiptsRunResponse): ReceiptsSummary | null {
   if (!run.head && !run.base) return null;
+  const evidenceMedia = firstEvidenceMedia(run.head);
+  const videoKey = recordingOf(run.head) ?? recordingOf(run.base);
   return {
     before: side(run.base),
     after: side(run.head),
     posterKey: run.head?.receipt.evidence["poster"]?.key ?? run.base?.receipt.evidence["poster"]?.key ?? null,
-    videoKey: recordingOf(run.head) ?? recordingOf(run.base),
-    evidenceMedia: firstEvidenceMedia(run.head),
+    videoKey,
+    evidenceMedia,
+    playback: evidenceMedia?.kind === "video" ? { key: evidenceMedia.key, source: "browser" } : videoKey ? { key: videoKey, source: "terminal" } : null,
   };
 }
 
