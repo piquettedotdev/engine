@@ -15,7 +15,7 @@ import { posterFor } from "../cli/commands/watch.js";
 import { SFConfigSchema } from "../core/data_types.js";
 import { LocalReceiptStore } from "../core/receipt_store.js";
 import { posterBlobUrl, posterBranchPath, publishPoster } from "../core/receipt_poster.js";
-import { escalationText, type VerificationOutcome } from "../core/verification.js";
+import { escalationText, reviewMedia, type VerificationOutcome } from "../core/verification.js";
 
 const KEY = "repo/attempts/run-1/2/poster.gif";
 const GIF = Buffer.from("47494638396101000100800000000000ffffff21f90401000000002c00000000010001000002024401003b", "hex");
@@ -174,12 +174,23 @@ const outcome = (poster?: { image: string; href: string }): VerificationOutcome 
   ...(poster ? { poster } : {}),
 });
 
-test("the Verification section embeds the poster as an image linked to its href — and is links-only without one", () => {
-  const withPoster = escalationText(outcome({ image: "https://github.com/o/r/blob/piquette-receipts/run-1/2/poster.gif?raw=true", href: "https://v.example.com/r/run-1?key=k" }));
-  assert.match(withPoster, /\[!\[Recording of the change\]\(https:\/\/github\.com\/o\/r\/blob\/piquette-receipts\/run-1\/2\/poster\.gif\?raw=true\)\]\(https:\/\/v\.example\.com\/r\/run-1\?key=k\)/);
-  assert.doesNotMatch(escalationText(outcome()), /!\[/);
-  // the issue-tracker comment never carries the image
-  assert.doesNotMatch(escalationText(outcome({ image: "https://x/i.gif", href: "https://x/h" }), { poster: false }), /!\[/);
+test("reviewMedia puts the poster (linked to the full video) then a watch link first; the Verification text and issue comment never embed the image", () => {
+  const poster = { image: "https://github.com/o/r/blob/piquette-receipts/run-1/2/poster.gif?raw=true", href: "https://v.example.com/r/run-1?key=k" };
+  const base = outcome(poster);
+  const head = { ...base.head!, video: "repo/attempts/run-1/2/video.mp4" };
+  const links = { "repo/attempts/run-1/2/video.mp4": { url: "https://s3.example/video.mp4?sig=1", expires: "2026-12-01T00:00:00.000Z" } };
+  const text = reviewMedia({ ...base, head, links });
+  assert.match(text, /^\[!\[Recording of the change\]\(https:\/\/github\.com\/o\/r\/blob\/piquette-receipts\/run-1\/2\/poster\.gif\?raw=true\)\]\(https:\/\/s3\.example\/video\.mp4\?sig=1\)/);
+  assert.match(text, /\n\n\[Watch the full recording\]\(https:\/\/s3\.example\/video\.mp4\?sig=1\) _\(link expires 2026-12-01\)_$/);
+  // no resolvable video link: the GIF links to the poster href, no watch line
+  assert.equal(reviewMedia(base), `[![Recording of the change](${poster.image})](${poster.href})`);
+  // local store: a path, not a URL
+  assert.match(reviewMedia({ ...base, head, links: { "repo/attempts/run-1/2/video.mp4": { local: "/data/v.mp4" } } }), /Watch the full recording \(on the machine that ran the proof\): `\/data\/v\.mp4`/);
+  // a journey-recorded video wins over the terminal recording
+  const jv = reviewMedia({ ...base, head: { ...head, journey_video: "k/browser.webm" }, links: { ...links, "k/browser.webm": { url: "https://r.example/browser" } } });
+  assert.match(jv, /\[Watch the full recording\]\(https:\/\/r\.example\/browser\)/);
+  assert.equal(reviewMedia(outcome()), "");
+  assert.doesNotMatch(escalationText({ ...base, head, links }), /!\[/);
 });
 
 test("posterFor: publishes and links the viewer when set, else the blob; any failure is undefined", async () => {

@@ -8,6 +8,15 @@ record independent of the commit log.
 
 ## Unreleased
 
+### Changed — review media leads the PR body
+
+- **The poster GIF and a "Watch the full recording" link are now the first
+  thing in the PR body**, above the ask and summary, instead of after the
+  Verification table. The GIF links to the full video, and the watch link
+  resolves like the evidence cells (viewer, presigned link with its expiry, or
+  local path). A journey-recorded browser video is linked in preference to the
+  terminal recording. The issue comment still carries no image.
+
 ### Added — machine-level env file (#13)
 
 - **`~/.piquette/env` holds credentials shared by every repo on the machine.**

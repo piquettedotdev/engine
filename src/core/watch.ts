@@ -75,7 +75,7 @@ import { attemptAdwId, attemptBranch, attemptWorktreePath, runBestOf, type Attem
 import type { CodeHostProvider, Issue, IssueComment, IssueProvider, PrComment, PrRef, WatchMarker, WatchState } from "./issues/provider.ts";
 import { STATES as ALL_WATCH_STATES } from "./issues/github_provider.ts";
 import type { NotifyEvent } from "./notify/channel.ts";
-import { escalationText, type VerificationOutcome } from "./verification.ts";
+import { escalationText, reviewMedia, type VerificationOutcome } from "./verification.ts";
 import { PRIORITY_RANK, type RefinedPriority } from "./data_types.ts";
 import { redact } from "./otel.ts";
 import { resumeSection, tryResumeFromWip, validateWipMarker, type PriorRunSummary, type ResumeResult } from "./watch_resume.ts";
@@ -2147,7 +2147,11 @@ async function openPrForWinner(
   // #159: the proof of the change, verified or not. Unverified work still
   // lands here — the section says why, and `escalateUnverified` asks a person.
   const verificationSection = won.verification ? `\n\n**Verification:** ${escalationText(won.verification)}` : "";
-  const generatedBody = `${askSection}\n\n---\n\n${whatIDidSection}**Review:** ${reviewLine}${verificationSection}${supersedeNote}${won.routeNote ? `\n\n${won.routeNote}` : ""}${closesLine}\n\n_Automated by \`piquette watch\` — chain \`${deps.chain}\`, adw_id \`${won.adwId}\`, issue ${issue.id}._`;
+  // Review media goes FIRST: the poster GIF + full-recording link are the quickest way for a reviewer to
+  // see what changed, so they sit above the ask/summary rather than buried in the Verification section.
+  const media = won.verification ? reviewMedia(won.verification) : "";
+  const mediaSection = media ? `${media}\n\n---\n\n` : "";
+  const generatedBody = `${mediaSection}${askSection}\n\n---\n\n${whatIDidSection}**Review:** ${reviewLine}${verificationSection}${supersedeNote}${won.routeNote ? `\n\n${won.routeNote}` : ""}${closesLine}\n\n_Automated by \`piquette watch\` — chain \`${deps.chain}\`, adw_id \`${won.adwId}\`, issue ${issue.id}._`;
   // Wrapped in markers (see `spliceGeneratedBody`) so a later revision
   // replaces only THIS region, never anything a human appends below it.
   const prBody = spliceGeneratedBody("", generatedBody);
@@ -2283,7 +2287,7 @@ async function escalateUnverified(
   });
   try {
     await retried(deps, `verification comment on ${issue.id}`, () =>
-      deps.provider.comment(issue, `${escalationText(outcome, { poster: false })}\n\n_piquette watch — adw_id \`${ctx.adwId}\`${ctx.pr ? `, ${where}` : ""}._`),
+      deps.provider.comment(issue, `${escalationText(outcome)}\n\n_piquette watch — adw_id \`${ctx.adwId}\`${ctx.pr ? `, ${where}` : ""}._`),
     );
   } catch (error) {
     deps.log(`watch: ${issue.id}: could not post the verification comment (${(error as Error).message}) — the PR body still carries it`);

@@ -212,4 +212,6 @@ test("journey evidence (#235): refOf links the first media, and the PR table sho
   assert.match(withUrl, /\[evidence\]\(https:\/\/r\.example\/ev\)/);
   const local = escalationText({ ...outcome, links: { [ref.journey_evidence!]: { local: "/data/ev.mp4" } } });
   assert.match(local, /evidence: `\/data\/ev\.mp4`/);
+  assert.equal(ref.journey_video, "demo/attempts/run-1/1/evidence/P01/z.mp4");
+  assert.equal("journey_video" in refOf(receipt("head", "PASS", { evidence: {} }), "k"), false);
 });
