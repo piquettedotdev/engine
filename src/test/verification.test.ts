@@ -10,7 +10,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import * as v from "valibot";
-import { decideVerification, escalationText, refOf, loadNonNegotiables, receiptAsEnvelope, withCommit, type DecideInput } from "../core/verification.js";
+import { decideVerification, escalationText, refOf, loadNonNegotiables, receiptAsEnvelope, reviewMedia, withCommit, type DecideInput } from "../core/verification.js";
 import { RECEIPT_SCHEMA_VERSION, type Receipt, type Verdict } from "../core/receipt.js";
 import { SFConfigSchema } from "../core/data_types.js";
 
@@ -214,4 +214,14 @@ test("journey evidence (#235): refOf links the first media, and the PR table sho
   assert.match(local, /evidence: `\/data\/ev\.mp4`/);
   assert.equal(ref.journey_video, "demo/attempts/run-1/1/evidence/P01/z.mp4");
   assert.equal("journey_video" in refOf(receipt("head", "PASS", { evidence: {} }), "k"), false);
+
+  // a browser-recorded receipt: its own video is the joined take, so the raw per-journey webm is not "the recording"
+  const web = receipt("head", "PASS", {
+    subject: { kind: "web" },
+    evidence: { video: item("k/video.mp4", "video/mp4"), "journey:P01/piquette-browser.webm": item("k/P01.webm", "video/webm") },
+  });
+  const webRef = refOf(web, "k");
+  assert.equal("journey_video" in webRef, false);
+  const media = reviewMedia({ ...decideVerification(input({ head: { receipt: web, key: "k" } })), links: { "k/video.mp4": { url: "https://r.example/v.mp4" } } });
+  assert.match(media, /\[Watch the full recording\]\(https:\/\/r\.example\/v\.mp4\)/);
 });

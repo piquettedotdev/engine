@@ -85,15 +85,17 @@ function violationItems(json: string | null): string | null {
 
 /**
  * `tool_call` -> `{tool, duration_ms?, ok?}`: WHICH tool ran, how long, and
- * whether it failed — built field by field from an allowlist. `tool` goes
- * through `toolSpanName` (charset-clamped, 40 chars), `duration_ms` must be a
+ * whether it failed — built field by field from an allowlist. `tool` is the
+ * event name through `toolSpanName` (charset-clamped, 40 chars), `duration_ms` must be a
  * finite non-negative number, `ok` a boolean. Args, results and messages never
  * cross. Other types have no summary.
  */
 function toolSummary(type: string, name: string | null, payload: unknown): { tool: string; duration_ms?: number; ok?: boolean } | null {
   if (type !== "tool_call") return null;
   const root = (payload && typeof payload === "object" ? payload : {}) as Record<string, unknown>;
-  const tool = toolSpanName(typeof root["tool"] === "string" ? (root["tool"] as string) : name);
+  // The event's own name only (the same value already synced as `name`): the payload's `tool` field is
+  // never read, so the summary adds no new agent-supplied text to the trace tier.
+  const tool = toolSpanName(name);
   const out: { tool: string; duration_ms?: number; ok?: boolean } = { tool };
   const d = root["duration_ms"];
   if (typeof d === "number" && Number.isFinite(d) && d >= 0) out.duration_ms = Math.round(d);

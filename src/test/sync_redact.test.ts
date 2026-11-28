@@ -140,7 +140,8 @@ test("trace: tool_call syncs only tool name, duration_ms and ok; no free text fr
   const odd = JSON.parse(out.events[7]!.payload_json!) as Record<string, unknown>;
   assert.equal(odd["ok"], undefined);
   assert.equal(odd["duration_ms"], undefined);
-  assert.match(String(odd["tool"]), /^[A-Za-z0-9_.\-/]{1,40}$/);
+  assert.equal(odd["tool"], "x", "the payload's own `tool` field is never read: the summary names the tool from the event name");
+  assert.ok(!JSON.stringify(out).includes("evil"));
   // non-tool events carry only the marker
   assert.deepEqual(JSON.parse(out.events[2]!.payload_json!), { redacted: "trace" });
 });

@@ -94,18 +94,33 @@ const side = (v: ReceiptsRunResponse["head"]): ReceiptSide | null =>
 
 const recordingOf = (v: ReceiptsRunResponse["head"]): string | null => v?.receipt.evidence["video"]?.key ?? v?.receipt.evidence["source"]?.key ?? null;
 
+/**
+ * The attempt's own `video` when it is the joined browser recording (`subject.kind: "web"`, set by the
+ * prover when agent-browser recorded the journeys). Its per-journey raw takes are journey evidence too, but
+ * the joined MP4 covers every journey and matches the poster, so it is the one to play.
+ */
+const browserPrimary = (v: ReceiptsRunResponse["head"]): string | null =>
+  v?.receipt.subject?.kind === "web" ? (v.receipt.evidence["video"]?.key ?? null) : null;
+
 /** Null when the run has neither a base nor a head receipt. */
 export function summarizeReceipts(run: ReceiptsRunResponse): ReceiptsSummary | null {
   if (!run.head && !run.base) return null;
   const evidenceMedia = firstEvidenceMedia(run.head);
   const videoKey = recordingOf(run.head) ?? recordingOf(run.base);
+  const joined = browserPrimary(run.head);
   return {
     before: side(run.base),
     after: side(run.head),
     posterKey: run.head?.receipt.evidence["poster"]?.key ?? run.base?.receipt.evidence["poster"]?.key ?? null,
     videoKey,
     evidenceMedia,
-    playback: evidenceMedia?.kind === "video" ? { key: evidenceMedia.key, source: "browser" } : videoKey ? { key: videoKey, source: "terminal" } : null,
+    playback: joined
+      ? { key: joined, source: "browser" }
+      : evidenceMedia?.kind === "video"
+        ? { key: evidenceMedia.key, source: "browser" }
+        : videoKey
+          ? { key: videoKey, source: "terminal" }
+          : null,
   };
 }
 

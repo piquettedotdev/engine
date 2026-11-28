@@ -68,8 +68,14 @@ function firstJourneyEvidence(receipt: Receipt): string | undefined {
   return (items.find((i) => i.content_type.startsWith("video/")) ?? items.find((i) => i.content_type.startsWith("image/")) ?? items[0])?.key;
 }
 
-/** The key of a receipt's first journey-recorded video, in the same order as `firstJourneyEvidence`. */
+/**
+ * The key of a receipt's first journey-recorded video, in the same order as `firstJourneyEvidence`.
+ * None when the receipt's own `video` already IS the browser recording (`subject.kind: "web"`, see
+ * core/prove.ts): the journey videos are then piquette's raw per-journey takes (webm, one journey each),
+ * and the joined MP4, which covers every journey and matches the poster, is the one to watch.
+ */
 function firstJourneyVideo(receipt: Receipt): string | undefined {
+  if (receipt.subject.kind === "web" && receipt.evidence.video) return undefined;
   const order = new Map(receipt.journeys.map((j, i) => [j.id, i]));
   return journeyItems(receipt)
     .sort(([a, ai], [b, bi]) => (order.get(ai.journey as string) ?? 1e9) - (order.get(bi.journey as string) ?? 1e9) || a.localeCompare(b))

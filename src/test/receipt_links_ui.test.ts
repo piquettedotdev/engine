@@ -163,6 +163,14 @@ describe("journey evidence (#235)", () => {
     assert.equal(summarizeReceipts({ ...run, head: none, base: null })?.playback, null);
   });
 
+  test("playback is the joined browser MP4 when the receipt's video is the browser recording, not a raw per-journey take", () => {
+    const takes = withEv({ "journey:P01/piquette-browser.webm": ev("k/P01.webm", "video/webm", "P01"), "journey:P02/piquette-browser.webm": ev("k/P02.webm", "video/webm", "P02") });
+    const web = { ...takes, receipt: { ...takes.receipt, subject: { kind: "web" } } } as typeof takes;
+    assert.deepEqual(summarizeReceipts({ ...run, head: web })?.playback, { key: "h/video.mp4", source: "browser" });
+    // a console receipt with a journey's own video still plays that video
+    assert.deepEqual(summarizeReceipts({ ...run, head: takes })?.playback, { key: "k/P01.webm", source: "browser" });
+  });
+
   test("droppedEvidence groups rejected-file notes by journey, even when nothing was kept", () => {
     const m = droppedEvidence({ observations: { evidence_dropped: [{ journey: "P01", file: "a.mkv", reason: "type" }, { journey: "P01", file: "b.mp4", reason: "big" }, { nope: 1 }] } });
     assert.deepEqual(m.get("P01"), [{ file: "a.mkv", reason: "type" }, { file: "b.mp4", reason: "big" }]);
