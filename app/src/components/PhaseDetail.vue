@@ -28,7 +28,7 @@ import {
 import { fmtClock, fmtDuration, payloadOk, ts } from '../lib/format'
 import { fmtFull, fmtHM } from '../lib/day'
 import { highlightJson, highlightJsonText } from '../lib/highlight'
-import { eventLabel, parseAgentStart, parseToolCall } from '../lib/events'
+import { eventLabel, eventRowName, hasEventDetail, isRedacted, parseAgentStart, parseToolCall } from '../lib/events'
 import { HINTS } from '../lib/hints'
 import { modelIcon, modelName } from '../lib/models'
 import { fetchPrompts, receiptViewerUrl, type PromptsResponse } from '../lib/api'
@@ -223,6 +223,7 @@ function eventDurationMs(e: EventRow): number {
 const expanded = reactive(new Set<string>())
 
 function toggle(e: EventRow) {
+  if (!hasEventDetail(e)) return
   if (expanded.has(e.event_id)) expanded.delete(e.event_id)
   else expanded.add(e.event_id)
 }
@@ -656,14 +657,20 @@ const receiptHref = computed(() => {
         <h3><Activity class="h3-icon" :size="19" :stroke-width="2" /> Events <span class="h3-count">{{ phaseEvents.length }}</span></h3>
         <div v-if="!phaseEvents.length" class="faint">No events recorded for this phase.</div>
         <div v-for="e in phaseEvents" :key="e.event_id" class="event">
-          <button class="event-row" :class="{ open: expanded.has(e.event_id) }" @click="toggle(e)">
+          <button
+            class="event-row"
+            :class="{ open: expanded.has(e.event_id), static: !hasEventDetail(e) }"
+            :disabled="!hasEventDetail(e)"
+            :aria-expanded="hasEventDetail(e) ? expanded.has(e.event_id) : undefined"
+            @click="toggle(e)"
+          >
             <span class="e-time dim">{{ fmtClock(e.started_at) }}</span>
             <span class="e-type" :class="typeClass[e.type ?? '']">{{ e.type }}</span>
             <span
               class="e-name"
               :class="{ 't-red': e.type === 'tool_call' && !payloadOk(e.payload_json) }"
               :title="eventLabel(e)"
-              >{{ eventLabel(e) }}</span
+              >{{ eventRowName(e) }}</span
             >
             <span class="e-extra">
               <StatChip
@@ -688,22 +695,24 @@ const receiptHref = computed(() => {
                   :value="richCall(e)?.duration_ms"
                 />
               </div>
-              <h4>args</h4>
-              <pre class="p-pre" v-html="argsHtml(richCall(e))" />
+              <template v-if="richCall(e)?.args">
+                <h4>args</h4>
+                <pre class="p-pre" v-html="argsHtml(richCall(e))" />
+              </template>
               <template v-if="richCall(e)?.result_snippet">
                 <h4>result</h4>
                 <pre class="p-pre">{{ richCall(e)?.result_snippet }}</pre>
               </template>
             </template>
-            <template v-else-if="e.type === 'tool_call' && e.payload_json">
+            <template v-else-if="e.type === 'tool_call' && e.payload_json && !isRedacted(e)">
               <div class="faint">no detail available — legacy event payload</div>
               <pre class="p-pre" v-html="highlightJson(e.payload_json)" />
             </template>
-            <template v-else-if="e.payload_json">
+            <template v-else-if="e.payload_json && !isRedacted(e)">
               <h4>payload</h4>
               <pre class="p-pre" v-html="highlightJson(e.payload_json)" />
             </template>
-            <div v-else class="faint">no payload</div>
+            <div v-if="isRedacted(e)" class="faint">details not synced at this redaction level</div>
           </div>
         </div>
       </div>
@@ -1276,7 +1285,11 @@ h3:first-child {
   text-align: left;
 }
 
-.event-row:hover,
+.event-row.static {
+  cursor: default;
+}
+
+.event-row:not(.static):hover,
 .event-row.open {
   background: var(--inset);
 }

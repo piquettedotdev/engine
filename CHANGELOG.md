@@ -53,6 +53,16 @@ record independent of the commit log.
   receipt" still links to the full viewer; the list's compact peek keeps its
   "Play recording" link.
 
+### Fixed — hosted dashboard events no longer all say "no payload"
+
+- **`trace`-level sync sends a safe summary for tool calls.** Each synced
+  event now carries a `redacted: "trace"` marker, and `tool_call` events add
+  the tool's name, `duration_ms` and `ok` (built from an allowlist: no args,
+  results, messages or paths), alongside the usage numbers as before.
+- **The dashboard shows it.** Rows with no payload are no longer expandable,
+  withheld details read "details not synced at this redaction level", and an
+  event whose name just repeats its type (`log`) shows the type once.
+
 ### Added — machine-level env file (#13)
 
 - **`~/.piquette/env` holds credentials shared by every repo on the machine.**
