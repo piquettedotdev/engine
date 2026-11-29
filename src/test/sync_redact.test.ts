@@ -46,7 +46,7 @@ test("trace: no sentinel survives anywhere in the serialized entry (the request 
   const out = applyLevel("trace", entry());
   const json = JSON.stringify(out);
   assert.ok(!json.includes(S), `leaked: ${json.match(new RegExp(`.{20}${S}.{20}`))?.[0]}`);
-  assert.deepEqual(JSON.parse(out.events[0]!.payload_json!), { usage: { input_tokens: 100, output_tokens: 20, total_cost: 0.25 } });
+  assert.deepEqual(JSON.parse(out.events[0]!.payload_json!), { usage: { input_tokens: 100, output_tokens: 20, total_cost: 0.25 }, redacted: "trace" });
   assert.equal(out.events[0]!.tokens, 12);
   assert.equal(out.events[1]!.name, "bash", "a tool call keeps only the tool's own name");
   assert.equal(out.events[2]!.name, null);
@@ -126,4 +126,22 @@ test("collectSecrets: sync credentials, the D1 token and secret-looking env valu
     for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
     Object.assign(process.env, saved);
   }
+});
+
+test("trace: tool_call syncs only tool name, duration_ms and ok; no free text from args, result, tool or extra keys leaks", () => {
+  const e = entry();
+  e.events.push(
+    ev(7, "tool_call", `bash: cat ${S}`, { tool: "bash", ok: false, duration_ms: 1234.4, args: { command: `${S}-cmd` }, result_snippet: `${S}-result`, message: `${S}-msg`, path: `/${S}/p` }),
+    ev(8, "tool_call", "x", { tool: "rm -rf ; $(evil)\n\"x\"", ok: `${S}-not-bool`, duration_ms: `${S}-nan` }),
+  );
+  const out = applyLevel("trace", e);
+  assert.ok(!JSON.stringify(out).includes(S));
+  assert.deepEqual(JSON.parse(out.events[6]!.payload_json!), { tool: "bash", duration_ms: 1234, ok: false, redacted: "trace" });
+  const odd = JSON.parse(out.events[7]!.payload_json!) as Record<string, unknown>;
+  assert.equal(odd["ok"], undefined);
+  assert.equal(odd["duration_ms"], undefined);
+  assert.equal(odd["tool"], "x", "the payload's own `tool` field is never read: the summary names the tool from the event name");
+  assert.ok(!JSON.stringify(out).includes("evil"));
+  // non-tool events carry only the marker
+  assert.deepEqual(JSON.parse(out.events[2]!.payload_json!), { redacted: "trace" });
 });

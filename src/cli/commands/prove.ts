@@ -14,6 +14,7 @@ import path from "node:path";
 import { loadJourneysFile, type JourneySpec } from "../../core/journeys.ts";
 import { proofStore, prove, ProofCannotStart, repoSegment, segmentForRun } from "../../core/prove.ts";
 import { AgentBrowserTtydRecorder } from "../../core/recorder.ts";
+import { AgentBrowserRecorder } from "../../core/browser_recorder.ts";
 import { parseCli } from "../../core/utils.ts";
 import { loadNonNegotiables } from "../../core/verification.ts";
 import { resolveTrace } from "./trace.ts";
@@ -62,6 +63,7 @@ export async function proveCommand(argv: string[]): Promise<number> {
       journeys,
       nonNegotiables,
       recorder: flags["record"] ? new AgentBrowserTtydRecorder() : undefined,
+      browserRecorder: flags["record"] ? new AgentBrowserRecorder() : undefined,
       evidenceLimits: evidenceLimits(cfg.receipts?.evidence),
     });
     const evidenceDropped = (receipt.observations.evidence_dropped ?? []) as { journey: string; file: string; reason: string }[];

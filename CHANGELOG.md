@@ -8,6 +8,69 @@ record independent of the commit log.
 
 ## Unreleased
 
+### Added — receipts record the browser for UI journeys
+
+- **A journey can be marked `record: browser`.** piquette then records the
+  browser the journey drives, not a terminal replaying its output. The
+  receipt's video, GIF poster and contact sheet show the real page, and so
+  do the PR's GIF and the dashboard's receipt. Each such journey gets a
+  uniquely named agent-browser session, passed to the command as
+  `$AGENT_BROWSER_SESSION` (agent-browser reads it itself) and
+  `$PIQUETTE_BROWSER_SESSION`. piquette runs `record start` before the
+  command and `record stop` and `close` after it, even when the command
+  fails. The takes go through the same ffmpeg pipeline as the terminal
+  replay. Several browser journeys are joined in order, and `browser.txt`
+  says which journey is where. Each raw take is also kept as that journey's
+  evidence. When there is a browser video, the terminal replay is skipped.
+- **`record_setup` and `record_url`.** `record_setup` runs in the same
+  session before recording starts, for a login. Its output is thrown away
+  and only its exit code is reported. `record_url` is the page the video
+  starts on.
+- **Evidence only.** A browser recording that fails is noted as not
+  recorded, with the reason, under `observations.browser_recording`. It
+  never changes PASS, FAIL or CAN'T TELL, and the terminal replay is
+  recorded instead.
+- **The planner marks UI journeys `record: browser`.** The piquette-author
+  cookbook, `authoring_proof_scripts.md`, says what a proof script must do
+  to be recorded: drive the session it was given, never close it, log in
+  from `record_setup`, and pace steps for a person.
+
+### Changed — review media leads the PR body
+
+- **The poster GIF and a "Watch the full recording" link are now the first
+  thing in the PR body**, above the ask and summary, instead of after the
+  Verification table. The GIF links to the full video, and the watch link
+  resolves like the evidence cells (viewer, presigned link with its expiry, or
+  local path). A journey-recorded browser video is linked in preference to the
+  terminal recording. The issue comment still carries no image.
+
+### Changed — run page plays the receipt video inline
+
+- **The run page's verification band now plays the recording in place.**
+  A `<video controls>` (poster = the proof GIF) replaces the poster link that
+  navigated to the receipt viewer. A journey-recorded browser video is
+  preferred over the terminal recording when the proof attached one. "Open
+  receipt" still links to the full viewer; the list's compact peek keeps its
+  "Play recording" link.
+
+### Fixed — hosted dashboard events no longer all say "no payload"
+
+- **`trace`-level sync sends a safe summary for tool calls.** Each synced
+  event now carries a `redacted: "trace"` marker, and `tool_call` events add
+  the tool's name, `duration_ms` and `ok` (built from an allowlist: no args,
+  results, messages or paths), alongside the usage numbers as before.
+- **The dashboard shows it.** Rows with no payload are no longer expandable,
+  withheld details read "details not synced at this redaction level", and an
+  event whose name just repeats its type (`log`) shows the type once.
+
+### Fixed — the "Piquette" brand always leads home
+
+- **The brand is no longer filtered.** On the list, the brand linked to the
+  current filter, so on `/?repo=…` clicking it went nowhere new. It now always
+  goes to the unfiltered dashboard root, on every route. The repo crumb still
+  returns to the filtered list. A receipts-only app still shows the brand as
+  plain text.
+
 ### Added — machine-level env file (#13)
 
 - **`~/.piquette/env` holds credentials shared by every repo on the machine.**

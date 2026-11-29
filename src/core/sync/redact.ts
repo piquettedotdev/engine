@@ -9,8 +9,10 @@
  *            pass/fail + violated items (notes dropped; checks reduced to item/ok). No events,
  *            envelopes or prompts.
  *   trace    + request, envelope metadata (never contents), events whose
- *            payload is token/cost numbers only and whose name is a fixed
- *            vocabulary word (or a tool's own name).
+ *            payload is token/cost numbers plus, for tool calls, a safe
+ *            summary (tool name, duration_ms, ok) and a `redacted: "trace"`
+ *            marker so the dashboard can say details were withheld; names are
+ *            a fixed vocabulary word (or a tool's own name).
  *   full     everything, each field capped at MAX_FIELD_BYTES, + prompt files.
  *
  * `scrubSecrets` then runs at EVERY level as the last step: a credential that
@@ -81,6 +83,26 @@ function violationItems(json: string | null): string | null {
   }
 }
 
+/**
+ * `tool_call` -> `{tool, duration_ms?, ok?}`: WHICH tool ran, how long, and
+ * whether it failed — built field by field from an allowlist. `tool` is the
+ * event name through `toolSpanName` (charset-clamped, 40 chars), `duration_ms` must be a
+ * finite non-negative number, `ok` a boolean. Args, results and messages never
+ * cross. Other types have no summary.
+ */
+function toolSummary(type: string, name: string | null, payload: unknown): { tool: string; duration_ms?: number; ok?: boolean } | null {
+  if (type !== "tool_call") return null;
+  const root = (payload && typeof payload === "object" ? payload : {}) as Record<string, unknown>;
+  // The event's own name only (the same value already synced as `name`): the payload's `tool` field is
+  // never read, so the summary adds no new agent-supplied text to the trace tier.
+  const tool = toolSpanName(name);
+  const out: { tool: string; duration_ms?: number; ok?: boolean } = { tool };
+  const d = root["duration_ms"];
+  if (typeof d === "number" && Number.isFinite(d) && d >= 0) out.duration_ms = Math.round(d);
+  if (typeof root["ok"] === "boolean") out.ok = root["ok"] as boolean;
+  return out;
+}
+
 function eventAtTrace(e: SyncEventRow): SyncEventRow {
   let payload: unknown = null;
   try {
@@ -103,7 +125,7 @@ function eventAtTrace(e: SyncEventRow): SyncEventRow {
     parent_id: e.parent_id,
     type,
     name,
-    payload_json: usage ? JSON.stringify(usage) : null,
+    payload_json: JSON.stringify({ ...(toolSummary(type, e.name, payload) ?? {}), ...(usage ?? {}), redacted: "trace" }),
     tokens: e.tokens,
     started_at: e.started_at,
     ended_at: e.ended_at,

@@ -45,6 +45,8 @@ export interface ReceiptRef {
   transcript?: string;
   /** The first thing a journey wrote into `$PIQUETTE_EVIDENCE_DIR` (#235): media first, else any type. */
   journey_evidence?: string;
+  /** The first video a journey recorded itself (#235), e.g. a browser journey. Preferred over the terminal replay as the recording to watch. */
+  journey_video?: string;
 }
 
 const journeyItems = (receipt: Receipt) => Object.entries(receipt.evidence).filter(([name, item]) => name.startsWith("journey:") && item.journey);
@@ -66,6 +68,21 @@ function firstJourneyEvidence(receipt: Receipt): string | undefined {
   return (items.find((i) => i.content_type.startsWith("video/")) ?? items.find((i) => i.content_type.startsWith("image/")) ?? items[0])?.key;
 }
 
+/**
+ * The key of a receipt's first journey-recorded video, in the same order as `firstJourneyEvidence`.
+ * None when the receipt's own `video` already IS the browser recording (`subject.kind: "web"`, see
+ * core/prove.ts): the journey videos are then piquette's raw per-journey takes (webm, one journey each),
+ * and the joined MP4, which covers every journey and matches the poster, is the one to watch.
+ */
+function firstJourneyVideo(receipt: Receipt): string | undefined {
+  if (receipt.subject.kind === "web" && receipt.evidence.video) return undefined;
+  const order = new Map(receipt.journeys.map((j, i) => [j.id, i]));
+  return journeyItems(receipt)
+    .sort(([a, ai], [b, bi]) => (order.get(ai.journey as string) ?? 1e9) - (order.get(bi.journey as string) ?? 1e9) || a.localeCompare(b))
+    .map(([, item]) => item)
+    .find((i) => i.content_type.startsWith("video/"))?.key;
+}
+
 export function refOf(receipt: Receipt, key: string): ReceiptRef {
   const e = receipt.evidence;
   return {
@@ -83,6 +100,7 @@ export function refOf(receipt: Receipt, key: string): ReceiptRef {
     ...(e.contact_sheet ? { contact_sheet: e.contact_sheet.key } : {}),
     ...(e.transcript ? { transcript: e.transcript.key } : {}),
     ...(firstJourneyEvidence(receipt) ? { journey_evidence: firstJourneyEvidence(receipt) } : {}),
+    ...(firstJourneyVideo(receipt) ? { journey_video: firstJourneyVideo(receipt) } : {}),
   };
 }
 
@@ -178,11 +196,12 @@ export function withCommit(outcome: VerificationOutcome, commit: string, tree: s
  * generated region, so a revision replaces it: one current receipt) and,
  * when unverified, on the issue. What happened, the before/after proofs with
  * their evidence, whether the committed code is the proved code, and — when
- * it's unverified — the decision they're being asked to make. The inline
- * poster is PR-only: pass `{ poster: false }` for the issue tracker, where the
- * nested image link may not render (Jira ADF) or be openable.
+ * it's unverified — the decision they're being asked to make. The poster GIF
+ * is NOT in here: it is PR-only and goes at the very top of the PR body via
+ * `reviewMedia`, so the issue-tracker comment (where a nested image link may
+ * not render, e.g. Jira ADF) is just this text.
  */
-export function escalationText(outcome: VerificationOutcome, opts: { poster?: boolean } = {}): string {
+export function escalationText(outcome: VerificationOutcome): string {
   const lines: string[] = [];
   if (outcome.status === "verified") {
     lines.push("**Verified.** The change failed its journeys before and passes them now.");
@@ -203,7 +222,6 @@ export function escalationText(outcome: VerificationOutcome, opts: { poster?: bo
     const sha = `\`${outcome.committed.commit.slice(0, 12)}\``;
     lines.push("", outcome.committed.matches ? `Committed ${sha}: the code that was proved.` : `Committed ${sha}: **not** the code that was proved.`);
   }
-  if (outcome.poster && opts.poster !== false) lines.push("", `[![Recording of the change](${outcome.poster.image})](${outcome.poster.href})`);
   if (local.length) lines.push("", "Evidence on the machine that ran the proof (local receipt store):", ...local.map((p) => `- ${p}`));
   const expires = Object.values(outcome.links ?? {})
     .map((l) => ("expires" in l ? l.expires : undefined))
@@ -212,6 +230,27 @@ export function escalationText(outcome: VerificationOutcome, opts: { poster?: bo
   if (expires) lines.push("", `_Evidence links expire ${expires.slice(0, 10)}._`);
   if (outcome.status === "unverified") lines.push("", "Decide: merge as it is, ask for a fix, or close it.");
   return lines.join("\n");
+}
+
+/**
+ * What a reviewer should see FIRST on the PR (placed above everything else in the body by piquette watch): the
+ * poster GIF linked to the full recording, then a "Watch the full recording" link, resolved like the evidence
+ * cells (viewer / presigned URL with its expiry, or a local path). The recording is the head proof's
+ * journey-recorded video (e.g. a browser journey) when it has one, else the terminal recording. Empty when
+ * there is neither a poster nor a recording.
+ */
+export function reviewMedia(outcome: VerificationOutcome): string {
+  const head = outcome.head;
+  const key = head?.journey_video ?? head?.video;
+  const link = key ? outcome.links?.[key] : undefined;
+  const lines: string[] = [];
+  if (outcome.poster) lines.push(`[![Recording of the change](${outcome.poster.image})](${link && "url" in link ? link.url : outcome.poster.href})`);
+  if (link && "url" in link) {
+    lines.push("", `[Watch the full recording](${link.url})${link.expires ? ` _(link expires ${link.expires.slice(0, 10)})_` : ""}`);
+  } else if (link && "local" in link) {
+    lines.push("", `Watch the full recording (on the machine that ran the proof): \`${tidy(link.local)}\``);
+  }
+  return lines.join("\n").trim();
 }
 
 const EVIDENCE_FIELDS: Array<[keyof ReceiptRef, string]> = [

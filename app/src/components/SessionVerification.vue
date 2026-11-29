@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { Play, ShieldAlert, ShieldCheck, ShieldQuestion } from 'lucide-vue-next'
-import type { Phase, ReceiptsRunResponse, Session } from '../lib/types'
+import type { Phase, ReceiptEvidenceItem, ReceiptsRunResponse, Session } from '../lib/types'
 import { fetchReceiptRun, receiptFileUrl, receiptViewerUrl } from '../lib/api'
 import { checkFraction, checksPass } from '../lib/checks'
 import { sessionReceipts } from '../lib/session-receipts'
 import { cachedReceiptRun } from '../lib/row-receipts'
 import { isProvePhase, loadReceipts, receiptRepoSegment, settledProveKey, summarizeReceipts, type ReceiptSide } from '@shared/receipt_links'
+
+// The player (Video.js) stays out of the main bundle until a run actually has a recording.
+const ReceiptVideo = defineAsyncComponent(() => import('./receipt/ReceiptVideo.vue'))
 
 const props = defineProps<{
   adwId: string
@@ -65,6 +68,15 @@ const evMedia = computed(() => (props.compact ? null : (summary.value?.evidenceM
 const evSrc = computed(() => (evMedia.value ? receiptFileUrl(props.adwId, evMedia.value.key, repo.value) : null))
 const evHref = computed(() => receiptViewerUrl(props.adwId, repo.value, evMedia.value?.key))
 const playHref = computed(() => receiptViewerUrl(props.adwId, repo.value, summary.value?.videoKey))
+// The run page plays the recording right here (the list's compact peek keeps its Play link).
+// A journey's own browser video wins over the terminal recording; the GIF is the poster.
+const inlineVideo = computed<ReceiptEvidenceItem | null>(() => {
+  const pb = props.compact ? null : summary.value?.playback
+  return pb ? ({ key: pb.key, content_type: 'video/*', bytes: 0, sha256: '' } as ReceiptEvidenceItem) : null
+})
+const inlinePoster = computed<ReceiptEvidenceItem | null>(() =>
+  summary.value?.posterKey ? ({ key: summary.value.posterKey, content_type: 'image/gif', bytes: 0, sha256: '' } as ReceiptEvidenceItem) : null,
+)
 const receiptHref = computed(() => receiptViewerUrl(props.adwId, repo.value))
 
 // The verdict is the "after" side when there is one: the run's claim is about
@@ -111,7 +123,7 @@ const detail = computed(() => {
       </ul>
     </div>
   </section>
-  <section v-else-if="state === 'ready' && summary" class="verify-band" :class="[tone, { compact }]" aria-label="Verification">
+  <section v-else-if="state === 'ready' && summary" class="verify-band" :class="[tone, { compact, inline: !!inlineVideo }]" aria-label="Verification">
     <div class="v-text">
       <h2 class="v-head">
         <component :is="ICON[tone]" class="v-icon" :size="22" :stroke-width="2" aria-hidden="true" />
@@ -120,12 +132,15 @@ const detail = computed(() => {
       <p class="v-detail">{{ detail }}</p>
       <p class="v-actions">
         <a class="v-link" :href="receiptHref">Open receipt</a>
-        <a v-if="summary.videoKey && !posterSrc" class="v-link" :href="playHref">Play recording</a>
-        <a v-if="evMedia && evSrc" class="v-link" :href="evHref">Open evidence</a>
+        <a v-if="summary.videoKey && !posterSrc && !inlineVideo" class="v-link" :href="playHref">Play recording</a>
+        <a v-if="evMedia && evSrc && !(inlineVideo && evMedia.kind === 'video')" class="v-link" :href="evHref">Open evidence</a>
       </p>
     </div>
+    <div v-if="inlineVideo" class="v-player" role="group" aria-label="Verification recording">
+      <ReceiptVideo :run-id="adwId" :repo="repo" :head="inlineVideo" :base="null" :poster="inlinePoster" initial="head" />
+    </div>
     <a
-      v-if="posterSrc"
+      v-else-if="posterSrc"
       class="v-poster"
       :class="{ video: summary.videoKey }"
       :href="summary.videoKey ? playHref : receiptHref"
@@ -170,6 +185,16 @@ const detail = computed(() => {
 
 .compact .v-actions {
   margin-top: 8px;
+}
+
+/* Inline player: text on top, the recording full width below, capped so it stays a card, not a screen. */
+.verify-band.inline {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.v-player {
+  min-width: 0;
+  max-width: 720px;
 }
 
 .verify-band.fail {

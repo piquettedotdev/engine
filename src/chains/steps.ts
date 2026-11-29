@@ -85,6 +85,7 @@ import { resolveFindingTriage, triageReviewFindings } from "./finding_triage.ts"
 import { loadJourneysFile, type JourneySpec } from "../core/journeys.ts";
 import { proofStore, prove, segmentForRun, type ProveResult } from "../core/prove.ts";
 import { AgentBrowserTtydRecorder } from "../core/recorder.ts";
+import { AgentBrowserRecorder } from "../core/browser_recorder.ts";
 import { readReceipt, treeOf } from "../core/receipt.ts";
 import {
   decideVerification,
@@ -1084,6 +1085,7 @@ async function runProof(run: Run, state: ChainState, v: VerificationState, stage
       journeys: v.journeys,
       nonNegotiables: v.nonNegotiables,
       recorder: run.cfg.receipts?.record === false ? undefined : new AgentBrowserTtydRecorder(),
+      browserRecorder: run.cfg.receipts?.record === false ? undefined : new AgentBrowserRecorder(),
       evidenceLimits: evidenceLimits(run.cfg.receipts?.evidence),
     });
   } catch (error) {

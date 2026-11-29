@@ -1,6 +1,6 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { attemptForPhase, droppedEvidence, isProvePhase, journeyEvidence, loadReceipts, receiptKeyFromEvents, receiptRepoSegment, settledProveKey, summarizeReceipts, viewerHref } from "../ui/shared/receipt_links.js";
+import { attemptForPhase, brandHome, droppedEvidence, isProvePhase, journeyEvidence, loadReceipts, receiptKeyFromEvents, receiptRepoSegment, settledProveKey, summarizeReceipts, viewerHref } from "../ui/shared/receipt_links.js";
 import type { ReceiptsRunResponse } from "../ui/shared/types.js";
 
 const view = (attempt: number, verdict: "PASS" | "FAIL", pass: boolean[], evidence: Record<string, string> = {}) =>
@@ -74,6 +74,18 @@ describe("receipt key from a prove phase's own events", () => {
   });
 });
 
+describe("brand link", () => {
+  test("the brand leads to the unfiltered dashboard root, on every route", () => {
+    // The list's filter is never part of the brand: it is the same href whatever `?repo=` is open.
+    assert.equal(brandHome(true, "/"), "/");
+    assert.equal(brandHome(true, "/piquette/"), "/piquette/");
+  });
+  test("a receipts-only app has no dashboard, so the brand is plain text", () => {
+    assert.equal(brandHome(false, "/"), null);
+    assert.equal(brandHome(false, "/piquette/"), null);
+  });
+});
+
 describe("refetch trigger", () => {
   const ph = (name: string, status: string, ended_at: string | null) => ({ name, status, ended_at });
   test("a starting prove phase does not change the key; a finished one does", () => {
@@ -139,6 +151,24 @@ describe("journey evidence (#235)", () => {
     assert.equal(summarizeReceipts({ ...run, head: withEv({}) })?.evidenceMedia, null);
     const baseOnly = withEv({ "journey:P01/a.mp4": ev("k/a.mp4", "video/mp4", "P01") });
     assert.equal(summarizeReceipts({ ...run, head: withEv({}), base: baseOnly })?.evidenceMedia, null);
+  });
+
+  test("playback prefers the head's browser video over the terminal recording", () => {
+    const browser = withEv({ "journey:P01/a.webm": ev("k/a.webm", "video/webm", "P01") });
+    assert.deepEqual(summarizeReceipts({ ...run, head: browser })?.playback, { key: "k/a.webm", source: "browser" });
+    assert.deepEqual(summarizeReceipts(run)?.playback, { key: "h/video.mp4", source: "terminal" });
+    const imgOnly = withEv({ "journey:P01/a.png": ev("k/a.png", "image/png", "P01") });
+    assert.deepEqual(summarizeReceipts({ ...run, head: imgOnly })?.playback, { key: "h/video.mp4", source: "terminal" });
+    const none = { ...imgOnly, receipt: { ...imgOnly.receipt, evidence: {} } } as typeof imgOnly;
+    assert.equal(summarizeReceipts({ ...run, head: none, base: null })?.playback, null);
+  });
+
+  test("playback is the joined browser MP4 when the receipt's video is the browser recording, not a raw per-journey take", () => {
+    const takes = withEv({ "journey:P01/piquette-browser.webm": ev("k/P01.webm", "video/webm", "P01"), "journey:P02/piquette-browser.webm": ev("k/P02.webm", "video/webm", "P02") });
+    const web = { ...takes, receipt: { ...takes.receipt, subject: { kind: "web" } } } as typeof takes;
+    assert.deepEqual(summarizeReceipts({ ...run, head: web })?.playback, { key: "h/video.mp4", source: "browser" });
+    // a console receipt with a journey's own video still plays that video
+    assert.deepEqual(summarizeReceipts({ ...run, head: takes })?.playback, { key: "k/P01.webm", source: "browser" });
   });
 
   test("droppedEvidence groups rejected-file notes by journey, even when nothing was kept", () => {

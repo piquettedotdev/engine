@@ -82,6 +82,11 @@ export interface ReceiptsSummary {
   videoKey: string | null;
   /** The head attempt's first journey video, else first image (#235). Base is not used: the block shows the change. */
   evidenceMedia: { key: string; kind: "video" | "image" } | null;
+  /**
+   * The recording to play inline: the head's journey-recorded browser video when
+   * there is one, else the terminal recording (`videoKey`). Null when neither exists.
+   */
+  playback: { key: string; source: "browser" | "terminal" } | null;
 }
 
 const side = (v: ReceiptsRunResponse["head"]): ReceiptSide | null =>
@@ -89,15 +94,33 @@ const side = (v: ReceiptsRunResponse["head"]): ReceiptSide | null =>
 
 const recordingOf = (v: ReceiptsRunResponse["head"]): string | null => v?.receipt.evidence["video"]?.key ?? v?.receipt.evidence["source"]?.key ?? null;
 
+/**
+ * The attempt's own `video` when it is the joined browser recording (`subject.kind: "web"`, set by the
+ * prover when agent-browser recorded the journeys). Its per-journey raw takes are journey evidence too, but
+ * the joined MP4 covers every journey and matches the poster, so it is the one to play.
+ */
+const browserPrimary = (v: ReceiptsRunResponse["head"]): string | null =>
+  v?.receipt.subject?.kind === "web" ? (v.receipt.evidence["video"]?.key ?? null) : null;
+
 /** Null when the run has neither a base nor a head receipt. */
 export function summarizeReceipts(run: ReceiptsRunResponse): ReceiptsSummary | null {
   if (!run.head && !run.base) return null;
+  const evidenceMedia = firstEvidenceMedia(run.head);
+  const videoKey = recordingOf(run.head) ?? recordingOf(run.base);
+  const joined = browserPrimary(run.head);
   return {
     before: side(run.base),
     after: side(run.head),
     posterKey: run.head?.receipt.evidence["poster"]?.key ?? run.base?.receipt.evidence["poster"]?.key ?? null,
-    videoKey: recordingOf(run.head) ?? recordingOf(run.base),
-    evidenceMedia: firstEvidenceMedia(run.head),
+    videoKey,
+    evidenceMedia,
+    playback: joined
+      ? { key: joined, source: "browser" }
+      : evidenceMedia?.kind === "video"
+        ? { key: evidenceMedia.key, source: "browser" }
+        : videoKey
+          ? { key: videoKey, source: "terminal" }
+          : null,
   };
 }
 
@@ -187,4 +210,13 @@ export async function loadReceipts(fetchRun: FetchRun, runId: string, repo: stri
     const c = classify(e);
     return c === "missing" ? { state: "none" } : c;
   }
+}
+
+/**
+ * Where the brand wordmark links, on every route. It always leads to the unfiltered dashboard root
+ * (never the list's repo or filter), so a reader on `/?repo=…` can get back to the whole dashboard.
+ * A receipts-only app has no dashboard, so the brand is plain text there (null).
+ */
+export function brandHome(hasDashboard: boolean, dashboardRoot: string): string | null {
+  return hasDashboard ? dashboardRoot : null;
 }

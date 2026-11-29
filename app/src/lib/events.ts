@@ -83,3 +83,24 @@ export function eventLabel(e: EventRow): string {
   }
   return e.name ?? e.type ?? ''
 }
+
+/** True when sync's trace tier withheld this event's details (it stamps `redacted`). */
+export function isRedacted(e: EventRow): boolean {
+  return parsePayload(e.payload_json)?.redacted === 'trace'
+}
+
+/** Row label, or '' when it only repeats the type (a `log` event named "log"). */
+export function eventRowName(e: EventRow): string {
+  const label = eventLabel(e)
+  return label === e.type ? '' : label
+}
+
+/** Does the row have anything to show when expanded? A bare event with no payload does not. */
+export function hasEventDetail(e: EventRow): boolean {
+  if (!e.payload_json) return false
+  // A redaction marker alone ({ redacted: 'trace' }) is nothing to show: the row stays a plain line
+  // (its title explains why) instead of expanding to an empty note on every log event.
+  const p = parsePayload(e.payload_json)
+  if (p && typeof p === 'object' && p.redacted === 'trace') return Object.keys(p).some((k) => k !== 'redacted')
+  return true
+}

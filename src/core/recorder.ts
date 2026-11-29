@@ -38,8 +38,9 @@ export interface RecordingFiles {
   video: string;
   poster: string;
   contact_sheet: string;
-  source: string;
-  /** The terminal's own text buffer at the end of the session — what was on screen, readable and searchable without the video. */
+  /** The raw capture; absent when the video was joined from several browser takes (each take is kept as journey evidence instead). */
+  source?: string;
+  /** The terminal's own text buffer at the end of the session — what was on screen, readable and searchable without the video. A browser recording writes its take index here instead. */
   transcript: string;
 }
 
@@ -274,6 +275,42 @@ const enter = async () => { while (enters === 0 && !ended) await new Promise((r)
 })();
 `;
 
+/**
+ * The shared ffmpeg half (terminal replay and browser recording alike): an H.264 MP4, a GIF poster and a
+ * contact sheet from one or more source videos. Several sources (one browser take per journey) are joined
+ * in order, each fitted into `frame` (letterboxed) so takes of different sizes still concatenate. Checks its
+ * own output and throws when there is no usable video — exit 0 is not evidence.
+ */
+export function encodeRecording(
+  sources: string[],
+  out: { video: string; poster: string; contact_sheet: string },
+  frame: { width: number; height: number } = { width: 1280, height: 720 },
+): { duration_s: number } {
+  if (sources.length === 0) throw new Error("nothing to encode");
+  const h264 = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart"];
+  if (sources.length === 1) {
+    run("ffmpeg", ["-y", "-v", "error", "-i", sources[0], ...h264, "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", out.video], "ffmpeg mp4", 300_000);
+  } else {
+    const { width: w, height: hh } = frame;
+    const fit = sources.map((_, i) => `[${i}:v]scale=${w}:${hh}:force_original_aspect_ratio=decrease,pad=${w}:${hh}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=10[v${i}]`);
+    const graph = `${fit.join(";")};${sources.map((_, i) => `[v${i}]`).join("")}concat=n=${sources.length}:v=1:a=0[v]`;
+    run("ffmpeg", ["-y", "-v", "error", ...sources.flatMap((s) => ["-i", s]), "-filter_complex", graph, "-map", "[v]", ...h264, out.video], "ffmpeg mp4 (joining takes)", 300_000);
+  }
+  // The poster and contact sheet come from the source when there is one source, else from the joined MP4.
+  const from = sources.length === 1 ? sources[0] : out.video;
+  run("ffmpeg", ["-y", "-v", "error", "-i", from, "-vf", "fps=6,scale=720:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=64[p];[b][p]paletteuse", out.poster], "ffmpeg gif", 300_000);
+  run("ffmpeg", ["-y", "-v", "error", "-i", from, "-vf", "fps=1/3,scale=400:-1,tile=5x4", "-frames:v", "1", out.contact_sheet], "ffmpeg contact sheet", 300_000);
+
+  const { duration_s, packets } = probeVideo(out.video);
+  if (!(duration_s >= 1) || packets < 1) {
+    throw new Error(`recording has no usable video (duration ${duration_s}s, ${packets} frame(s)) — exit 0 is not evidence`);
+  }
+  for (const f of [out.poster, out.contact_sheet]) {
+    if (!existsSync(f) || statSync(f).size === 0) throw new Error(`recording is missing ${path.basename(f)}`);
+  }
+  return { duration_s };
+}
+
 export class AgentBrowserTtydRecorder implements ConsoleRecorder {
   constructor(
     private readonly options: { viewport?: { width: number; height: number }; fontSize?: number } = {},
@@ -285,8 +322,9 @@ export class AgentBrowserTtydRecorder implements ConsoleRecorder {
     if (steps.length === 0) throw new Error("nothing to record");
 
     const { width, height } = this.options.viewport ?? { width: 1200, height: 680 };
+    const source = path.join(opts.workDir, "source.webm");
     const files: RecordingFiles = {
-      source: path.join(opts.workDir, "source.webm"),
+      source,
       video: path.join(opts.workDir, "video.mp4"),
       poster: path.join(opts.workDir, "poster.gif"),
       contact_sheet: path.join(opts.workDir, "contact-sheet.png"),
@@ -317,7 +355,7 @@ export class AgentBrowserTtydRecorder implements ConsoleRecorder {
       ab(["set", "viewport", String(width), String(height)], "set viewport");
       ab(["open", url], "open terminal");
       ab(["wait", "1500"], "wait");
-      ab(["record", "start", files.source], "record start");
+      ab(["record", "start", source], "record start");
       recording = true;
       ab(["click", ".xterm-screen"], "focus terminal");
       for (const [i, step] of plan.steps.entries()) {
@@ -367,19 +405,9 @@ export class AgentBrowserTtydRecorder implements ConsoleRecorder {
       ttyd?.kill("SIGTERM");
     }
 
-    if (!existsSync(files.source) || statSync(files.source).size === 0) throw new Error("agent-browser produced no recording");
+    if (!existsSync(source) || statSync(source).size === 0) throw new Error("agent-browser produced no recording");
     writeFileSync(files.transcript, sections.join("\n\n") + "\n");
-    run("ffmpeg", ["-y", "-v", "error", "-i", files.source, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", files.video], "ffmpeg mp4", 300_000);
-    run("ffmpeg", ["-y", "-v", "error", "-i", files.source, "-vf", "fps=6,scale=720:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=64[p];[b][p]paletteuse", files.poster], "ffmpeg gif", 300_000);
-    run("ffmpeg", ["-y", "-v", "error", "-i", files.source, "-vf", "fps=1/3,scale=400:-1,tile=5x4", "-frames:v", "1", files.contact_sheet], "ffmpeg contact sheet", 300_000);
-
-    const { duration_s, packets } = probeVideo(files.video);
-    if (!(duration_s >= 1) || packets < 1) {
-      throw new Error(`recording has no usable video (duration ${duration_s}s, ${packets} frame(s)) — exit 0 is not evidence`);
-    }
-    for (const f of [files.poster, files.contact_sheet]) {
-      if (!existsSync(f) || statSync(f).size === 0) throw new Error(`recording is missing ${path.basename(f)}`);
-    }
+    const { duration_s } = encodeRecording([source], files);
     return { files, duration_s };
   }
 }
